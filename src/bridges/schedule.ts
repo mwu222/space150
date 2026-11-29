@@ -4,6 +4,9 @@ import * as T from "../lib/api/tasks";
 import * as S from "../lib/api/schedule";
 import { headerVals } from "./header";
 import { updateMyProfile } from "../lib/api/auth";
+import * as R from "../lib/repeat";
+
+const REP_SETUP = "Repeats aren’t set up on the server yet: run supabase/migrations/20261130000000_repeat_rules.sql in Supabase (see README).";
 
 // Saved rows have a bare UUID; ids made on the page (e.g. "p<task uuid>-<time>") do not.
 const isServerId = (id) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -16,7 +19,7 @@ export function makeSchedule(Base) {
   return class ScheduleBridge extends Base {
     constructor(props) {
       super(props);
-      Object.assign(this.state, { tasks: [], dayPlan: [], weekItems: [], monthItems: [], notes: {}, customTags: [], hiddenKinds: props.ctx?.current?.profile?.hidden_kinds || [] });
+      Object.assign(this.state, { tasks: [], dayPlan: [], weekItems: [], monthItems: [], notes: {}, customTags: [], repeats: [], hiddenKinds: props.ctx?.current?.profile?.hidden_kinds || [] });
       this.tagPending = new Map();
       this.timers = {}; this.waiting = new Set(); this.inflight = 0; this.rev = 0;
     }
@@ -28,6 +31,7 @@ export function makeSchedule(Base) {
         .on("postgres_changes", { event: "*", schema: "public", table: "task_placements" }, () => this.soon())
         .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, () => this.soon())
         .on("postgres_changes", { event: "*", schema: "public", table: "schedule_tags" }, () => this.soon())
+        .on("postgres_changes", { event: "*", schema: "public", table: "repeat_rules" }, () => this.soon())
         .subscribe();
     }
     componentWillUnmount() { super.componentWillUnmount?.(); if (this.ch) void sb().removeChannel(this.ch); }
@@ -54,7 +58,8 @@ export function makeSchedule(Base) {
       if (this.state.movingId || this.wdrag || this.bd || this.td || this.busy()) { this.soon(); return; }   // don't jump mid-drag or mid-save
       const rev = this.rev;
       try {
-        const [tasks, items, plans, months, notes, tags] = await Promise.all([T.listTasks(), S.listScheduleItems(FROM, TO), S.listPlacements(FROM, TO), S.listMonthItems(FROM, TO), S.listNotes(FROM, TO), S.listTags()]);
+        const [tasks, items, plans, months, notes, tags, rules] = await Promise.all([T.listTasks(), S.listScheduleItems(FROM, TO), S.listPlacements(FROM, TO), S.listMonthItems(FROM, TO), S.listNotes(FROM, TO), S.listTags(),
+          S.listRepeatRules().catch(() => null)]);   // null: the repeat_rules table isn't there yet
         const keepLocal = (arr) => (arr || []).filter((x) => !isServerId(x.id));
         if (rev !== this.rev || this.busy()) { this.soon(); return; }   // something changed while loading
         const noteMap = {}; for (const n of notes) noteMap[n.day] = n.body;
@@ -66,6 +71,8 @@ export function makeSchedule(Base) {
           hiddenKinds: this.props.ctx?.current?.profile?.hidden_kinds || this.state.hiddenKinds || [],
           customTags: tags.map((t) => ({ id: "t:" + t.id, label: t.label, color: t.color })).concat((this.state.customTags || []).filter((t) => !t.id.startsWith("t:"))),
           notes: { ...noteMap, ...(this.dirtyNotes || {}) },
+          repeats: (rules || []).map((r) => R.fromRow(r, boardKind)).concat(keepLocal(this.state.repeats)),
+          repOff: !rules,
         });
       } catch (e) { this.fail(e); }
     }
@@ -107,6 +114,24 @@ export function makeSchedule(Base) {
         create: async (x) => S.addMonthItem({ day: x.date, title: x.title, ...(await this.kindCols(x.kind)) }),
         update: async (x) => S.updateMonthItem(x.id, await this.kindCols(x.kind)), remove: (x) => S.deleteMonthItem(x.id), list: "monthItems", same: (a, b) => a.kind === b.kind,
       });
+      if (prev.repeats !== next.repeats) this.syncList("r", prev.repeats, next.repeats, {
+        create: async (x) => {
+          try {
+            if (x.taskId != null && !isServerId(x.taskId)) throw new Error("Wait a moment for the new task to save, then try again.");
+            const row = await S.addRepeatRule(await this.repRow(x));
+            if (this.state.repErr) this.serverSet({ repErr: "" });
+            return row;
+          } catch (e) {
+            // Undo on screen and say why (most often: the migration hasn't been run).
+            const msg = /repeat_rules|relation|schema cache/i.test(String(e?.message)) ? REP_SETUP : "Couldn’t save the repeat: " + (e?.message || e);
+            this.serverSet({ repeats: (this.state.repeats || []).filter((y) => y.id !== x.id), repErr: msg });
+            throw e;
+          }
+        },
+        update: async (x) => S.updateRepeatRule(x.id, await this.repRow(x)),
+        remove: (x) => S.deleteRepeatRule(x.id), list: "repeats",
+        same: (a, b) => JSON.stringify({ ...R.toRow(a), kind: a.kind }) === JSON.stringify({ ...R.toRow(b), kind: b.kind }),
+      });
       if (prev.notes !== next.notes) {
         for (const [day, body] of Object.entries(next.notes || {})) {
           if ((prev.notes || {})[day] === body) continue;
@@ -129,6 +154,8 @@ export function makeSchedule(Base) {
       for (const x of prevL) if (!nm.has(x.id) && isServerId(x.id)) this.track(api.remove(x)).catch((e) => this.fail(e));
     }
 
+    async repRow(x) { return { ...R.toRow(x), ...(x.taskId != null ? { kind: "other", tag_id: null } : await this.kindCols(x.kind)) }; }
+
     // kind + tag_id columns for a board kind (waits for a brand-new tag to be saved first).
     async kindCols(kind) {
       if (BUILTIN.includes(kind)) return { kind, tag_id: null };
@@ -145,7 +172,7 @@ export function makeSchedule(Base) {
           const nid = "t:" + row.id, fix = (arr) => (arr || []).map((b) => (b.kind === t.id ? { ...b, kind: nid } : b)), st = this.state;
           this.serverSet({
             customTags: (st.customTags || []).map((x) => (x.id === t.id ? { ...x, id: nid } : x)),
-            weekItems: fix(st.weekItems), monthItems: fix(st.monthItems), tasks: fix(st.tasks),
+            weekItems: fix(st.weekItems), monthItems: fix(st.monthItems), tasks: fix(st.tasks), repeats: fix(st.repeats),
             ed: st.ed && st.ed.kind === t.id ? { ...st.ed, kind: nid } : st.ed,
             wKind: st.wKind === t.id ? nid : st.wKind, mKind: st.mKind === t.id ? nid : st.mKind,
           });

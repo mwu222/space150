@@ -1,6 +1,6 @@
 // Schedule page: Day (to-do tasks placed on a timeline), Week (own items + notes), Month (all-day items).
 import { sb, unwrap, myId } from "../supabase";
-import type { DayNote, ItemKind, MonthItem, ScheduleItem, ScheduleTag, TaskPlacement } from "../types";
+import type { DayNote, ItemKind, MonthItem, RepeatRuleRow, ScheduleItem, ScheduleTag, TaskPlacement } from "../types";
 
 // ── Week items (also shown on Day view) ──
 export async function listScheduleItems(from: string, to: string): Promise<ScheduleItem[]> {
@@ -62,6 +62,22 @@ export async function listNotes(from: string, to: string): Promise<DayNote[]> {
 export async function saveNote(day: string, body: string) {
   const user_id = await myId();
   unwrap(await sb().from("day_notes").upsert({ user_id, day, body }, { onConflict: "user_id,day" }));
+}
+
+// ── Repeating tasks and items (needs supabase/migrations/20261130000000_repeat_rules.sql) ──
+export type RepeatRuleInput = Omit<RepeatRuleRow, "id">;
+export async function listRepeatRules(): Promise<RepeatRuleRow[]> {
+  return unwrap(await sb().from("repeat_rules").select("*").order("created_at")) as RepeatRuleRow[];
+}
+export async function addRepeatRule(r: RepeatRuleInput) {
+  const user_id = await myId();
+  return unwrap(await sb().from("repeat_rules").insert({ user_id, ...r, title: r.title.trim() }).select().single()) as RepeatRuleRow;
+}
+export async function updateRepeatRule(id: string, patch: Partial<RepeatRuleInput>) {
+  return unwrap(await sb().from("repeat_rules").update(patch).eq("id", id).select().single()) as RepeatRuleRow;
+}
+export async function deleteRepeatRule(id: string) {
+  unwrap(await sb().from("repeat_rules").delete().eq("id", id));
 }
 
 // ── Custom tags ("+ New tag" in the Schedule pop-up) ──

@@ -1,6 +1,7 @@
 // GENERATED from ScheduleMobile.dc.html by tools/board2react.py. Don't edit by hand.
 // @ts-nocheck
 import { DCLogic } from "../runtime/dc";
+import * as R from "../lib/repeat";
 
 export default class ScheduleMobileLogic extends DCLogic {
   constructor(props) {
@@ -18,7 +19,7 @@ export default class ScheduleMobileLogic extends DCLogic {
       { id: 7, text: 'Lab report intro', done: false, plan: 2700, logged: 0 }
     ];
     this.state = {
-      customTags: [], hiddenKinds: [], tagDraft: null, tagErr: '',
+      customTags: [], hiddenKinds: [], tagDraft: null, tagErr: '', repeats: [], clip: null, repMove: null,
       view: 'day', cur: iso(t), selTask: null, ghost: null, preview: null, movingId: null,
       tasks: this.readJSON('space150.todo') || seedTasks,
       dayPlan: this.readJSON('space150.dayplan') || [{ id: 'p1', date: off(0), start: 960, taskId: 3 }],
@@ -101,7 +102,7 @@ export default class ScheduleMobileLogic extends DCLogic {
     const placedIds = new Set((st.dayPlan || []).map((b) => b.taskId));
     // The to-do list stays with you on today and any later day (so tasks can be dragged onto future dates);
     // a task added for a future date joins from that date. Past days only show tasks that started that day.
-    const trayFor = (ds) => tasks.filter((t) => !t.done && !placedIds.has(t.id) && (ds >= today ? (!t.showFrom || t.showFrom <= ds) : t.showFrom === ds));
+    const trayFor = (ds) => tasks.filter((t) => !t.done && !placedIds.has(t.id) && !repeatingTask(t.id) && (ds >= today ? (!t.showFrom || t.showFrom <= ds) : t.showFrom === ds));
     const taskById = (id) => tasks.find((t) => t.id === id);
     const taskPal = (t) => !t ? pal.task : t.done ? pal.done : (t.kind && pal[t.kind]) || pal.task;
     const taskTag = (t) => t && t.kind && pal[t.kind] ? kindLabel(t.kind) : '';
@@ -111,11 +112,39 @@ export default class ScheduleMobileLogic extends DCLogic {
     const fromY = (clientY, rect) => START + (clientY - rect.top) / rect.height * TOTAL;
     const gridEl = () => { try { return document.querySelector('.daygrid'); } catch (e) { return null; } };
     const durOf = (t) => t.mins || 30;
+    // ---- repeats (src/lib/repeat.ts) and copy/paste
+    const reps = st.repeats || [];
+    const repeatingTask = (id) => reps.some((r) => r.taskId === id);
+    const doneOn = (t, ds) => R.isDoneOn(t, ds, reps);
+    // A repeat lands on a day unless it's a task that was also placed there by hand (the placement wins).
+    const repOn = (ds) => reps.filter((r) => R.occursOn(r, ds) && (!r.taskId || (taskById(r.taskId) && !st.dayPlan.some((b) => b.taskId === r.taskId && b.date === ds))));
+    const repDur = (r) => { const t = r.taskId ? taskById(r.taskId) : null; return t ? durOf(t) : r.dur; };
+    const repName = (r) => { const t = r.taskId ? taskById(r.taskId) : null; return t ? t.title : r.title; };
+    // Move one day of a series: leave it out of the series and put a one-off copy where it was dropped.
+    const moveOcc = (rid, from, to, start) => {
+      const s2 = this.state, r = (s2.repeats || []).find((x) => x.id === rid); if (!r) return;
+      const patch = { repeats: R.skipDay(s2.repeats, rid, from) };
+      if (r.taskId) patch.dayPlan = s2.dayPlan.filter((b) => !(b.taskId === r.taskId && b.date === to)).concat([{ id: 'p' + r.taskId + '-' + Date.now(), date: to, start, taskId: r.taskId }]);
+      else patch.weekItems = s2.weekItems.concat([{ id: 'w' + Date.now(), date: to, start, dur: r.dur, title: r.title, kind: r.kind }]);
+      this.setState(patch);
+    };
+    const openRepEd = (rid, ds) => {
+      const r = reps.find((x) => x.id === rid); if (!r) return;
+      const t = r.taskId ? taskById(r.taskId) : null;
+      this.setState({ ed: { mode: 'repeat', rid, taskId: r.taskId, date: ds, title: repName(r), from: hhmm(r.start), to: hhmm(r.start + repDur(r)), kind: t ? (t.kind || 'task') : r.kind, note: t ? t.note || '' : '', err: '', rep: R.draftOf(r) } });
+    };
+    // Paste the copied block: a to-do task is scheduled again on that day; an item is duplicated.
+    const pasteAt = (ds, start) => {
+      const s2 = this.state, c = s2.clip; if (!c) return;
+      const s3 = Math.max(START, Math.min(Math.round(start / SNAP) * SNAP, END - c.dur));
+      if (c.taskId != null) { if (!taskById(c.taskId)) return this.setState({ clip: null }); this.setState({ dayPlan: s2.dayPlan.filter((b) => !(b.taskId === c.taskId && b.date === ds)).concat([{ id: 'p' + c.taskId + '-' + Date.now(), date: ds, start: s3, taskId: c.taskId }]) }); }
+      else this.setState({ weekItems: s2.weekItems.concat([{ id: 'w' + Date.now(), date: ds, start: s3, dur: c.dur, title: c.title, kind: c.kind }]) });
+    };
     const place = (task, start) => {
       const d = durOf(task), s3 = Math.min(snap(start), END - d);
       this.setState({ dayPlan: this.state.dayPlan.filter((b) => !(b.taskId === task.id && b.date === st.cur)).concat([{ id: 'p' + task.id + '-' + Date.now(), date: st.cur, start: s3, taskId: task.id }]), selTask: null, ghost: null, preview: null });
     };
-    const dayRaw = st.dayPlan.filter((b) => b.date === st.cur && taskById(b.taskId)).map((b) => { const t = taskById(b.taskId); return { ...b, title: t.title, dur: durOf(t), done: t.done, kind: t.kind }; }).sort((a, b) => a.start - b.start);
+    const dayRaw = st.dayPlan.filter((b) => b.date === st.cur && taskById(b.taskId)).map((b) => { const t = taskById(b.taskId); return { ...b, title: t.title, dur: durOf(t), done: doneOn(t, b.date), kind: t.kind }; }).sort((a, b) => a.start - b.start);
     const schedFor = (taskId) => dayRaw.find((b) => b.taskId === taskId);
     const taskChips = trayFor(st.cur).map((t) => {
       const sb = schedFor(t.id), sel = st.selTask === t.id;
@@ -167,10 +196,27 @@ export default class ScheduleMobileLogic extends DCLogic {
       tip: '', label: b.title + ', ' + tm(b.start) + ' to ' + tm(b.start + b.dur),
       down: (e) => { if (e.target.closest && e.target.closest('button')) return; const g = gridEl(); if (!g) return; if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId); this.bd = { id: b.id, sy: e.clientY, start: b.start, rect: g.getBoundingClientRect() }; this.setState({ movingId: b.id }); },
       move: (e) => { const d = this.bd; if (!d || d.id !== b.id) return; const delta = (e.clientY - d.sy) / d.rect.height * TOTAL; const ns = Math.max(START, Math.min(END - b.dur, Math.round((d.start + delta) / SNAP) * SNAP)); this.setState({ weekItems: this.state.weekItems.map((x) => x.id === b.id ? { ...x, start: ns } : x) }); },
-      up: () => { if (this.bd && this.bd.id === b.id) { this.bd = null; this.setState({ movingId: null }); } }
+      up: () => { const d = this.bd; if (d && d.id === b.id) { this.bd = null; this.setState({ movingId: null }); const cur = this.state.weekItems.find((x) => x.id === b.id); if (cur && cur.start === d.start) this.setState({ ed: { mode: 'item', id: cur.id, date: cur.date, title: cur.title, from: hhmm(cur.start), to: hhmm(cur.start + cur.dur), kind: cur.kind, note: '', err: '' } }); } }
     }; });
     fixed.forEach((f) => { if (f.start < START) f.top = 0; });
-    const allBlocks = fixed.concat(dayBlocks.map((b, i) => ({ ...b, start: dayRaw[i].start, dur: dayRaw[i].dur, tip: '' }))).sort((a, b) => a.start - b.start);
+    const repBlocks = repOn(st.cur).map((r) => {
+      const key = 'r:' + r.id, t = r.taskId ? taskById(r.taskId) : null, d0 = repDur(r), name = repName(r);
+      const mv = st.repMove && st.repMove.key === key, start = mv ? st.repMove.start : r.start, done = !!t && doneOn(t, st.cur);
+      const p = t ? taskPal({ ...t, done }) : (pal[r.kind] || pal.other);
+      return {
+        title: (done ? '✓ ' : '') + '↻ ' + name, time: tm(start) + '–' + tm(start + d0) + ' · ' + (t ? (taskTag(t) ? taskTag(t) + ' · ' : '') : kindLabel(r.kind) + ' · ') + R.describe(r),
+        start, dur: d0, top: minToPx(start), h: Math.max(22, minToPx(Math.min(END, start + d0)) - minToPx(start)), bg: p[0], accent: p[1], border: p[2],
+        z: mv ? 20 : 6, shadow: mv ? '0 8px 18px rgba(43, 42, 39, 0.22)' : 'none', cursor: mv ? 'grabbing' : 'grab', tip: '',
+        noteOn: !!(t && t.note) && minToPx(start + d0) - minToPx(start) >= 58, note: t ? t.note || '' : '',
+        removable: true, removeLabel: 'Skip ' + name + ' on this day',
+        remove: (e) => { if (e && e.stopPropagation) e.stopPropagation(); this.setState({ repeats: R.skipDay(this.state.repeats || [], r.id, st.cur) }); },
+        label: name + ', ' + tm(start) + ' to ' + tm(start + d0) + ', repeats ' + R.describe(r).toLowerCase() + (done ? ', done this day' : ''),
+        down: (e) => { if (e.target.closest && e.target.closest('button')) return; const g = gridEl(); if (!g) return; if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId); this.bd = { id: key, sy: e.clientY, start: r.start, rect: g.getBoundingClientRect() }; this.setState({ repMove: { key, start: r.start } }); },
+        move: (e) => { const d = this.bd; if (!d || d.id !== key) return; const delta = (e.clientY - d.sy) / d.rect.height * TOTAL; const ns = Math.max(START, Math.min(END - d0, Math.round((d.start + delta) / SNAP) * SNAP)); this.setState({ repMove: { key, start: ns } }); },
+        up: () => { const d = this.bd; if (!d || d.id !== key) return; this.bd = null; const ns = this.state.repMove ? this.state.repMove.start : d.start; this.setState({ repMove: null }); if (ns === d.start) openRepEd(r.id, st.cur); else moveOcc(r.id, st.cur, st.cur, ns); }
+      };
+    });
+    const allBlocks = fixed.concat(repBlocks).concat(dayBlocks.map((b, i) => ({ ...b, start: dayRaw[i].start, dur: dayRaw[i].dur, tip: '' }))).sort((a, b) => a.start - b.start);
     // side-by-side lanes for overlapping blocks
     let cluster = [], clusterEnd = -1;
     const flush = () => { const lanes = []; cluster.forEach((b) => { let li = lanes.findIndex((end) => end <= b.start); if (li < 0) { li = lanes.length; lanes.push(0); } lanes[li] = b.start + b.dur; b.lane = li; }); const n = lanes.length; cluster.forEach((b) => { b.left = 'calc(' + (b.lane * 100 / n) + '% + ' + (b.lane ? 3 : 6) + 'px)'; b.width = 'calc(' + (100 / n) + '% - ' + (n === 1 ? 12 : (b.lane === 0 || b.lane === n - 1 ? 9 : 6)) + 'px)'; }); cluster = []; };
@@ -186,16 +232,21 @@ export default class ScheduleMobileLogic extends DCLogic {
     const wpx = (m) => Math.round((Math.max(START, Math.min(END, m)) - START) / TOTAL * weekH);
     // Month items show on the week and day views (read-only; tap one to edit it in Month).
     const monthChips = (ds) => st.monthItems.filter((b) => b.date === ds).map((b) => { const p = pal[b.kind] || pal.other; return { title: b.title, kind: kindLabel(b.kind), bg: p[0], accent: p[1], border: p[2] || p[1], label: b.title + ', ' + kindLabel(b.kind) + ', all day. Open in month view.', open: (e) => { if (e && e.stopPropagation) e.stopPropagation(); this.setState({ view: 'month', cur: ds }); } }; });
+    const weekReps = [0, 1, 2, 3, 4, 5, 6].flatMap((i) => { const ds = addDays(weekStart, i); return repOn(ds).map((r) => {
+      const t = r.taskId ? taskById(r.taskId) : null, done = !!t && doneOn(t, ds), name = repName(r);
+      return { id: 'r:' + r.id + ':' + ds, src: 'repeat', rid: r.id, taskId: r.taskId, date: ds, start: r.start, dur: repDur(r), name: name + ' (repeats ' + R.describe(r).toLowerCase() + ')', title: (done ? '✓ ' : '') + '↻ ' + name,
+        kind: t ? (done ? 'done' : (t.kind && pal[t.kind] ? t.kind : 'task')) : r.kind };
+    }); }).map((b) => st.wDrag && st.wDrag.id === b.id ? { ...b, date: st.wDrag.date, start: st.wDrag.start } : b);
     const weekDays = [0, 1, 2, 3, 4, 5, 6].map((i) => {
       const ds = addDays(weekStart, i), d = parse(ds), isT = ds === today, sel = ds === st.cur;
       const wdg = st.wDrag;
-      const tb = st.dayPlan.filter((b) => taskById(b.taskId)).map((b) => wdg && wdg.id === b.id ? { ...b, date: wdg.date, start: wdg.start } : b).filter((b) => b.date === ds).map((b) => { const t = taskById(b.taskId); return { id: b.id, src: 'task', taskId: t.id, start: b.start, dur: durOf(t), name: t.title, title: (t.done ? '✓ ' : '') + t.title, kind: t.done ? 'done' : (t.kind && pal[t.kind] ? t.kind : 'task') }; });
-      const blocks = st.weekItems.map((b) => wdg && wdg.id === b.id ? { ...b, date: wdg.date, start: wdg.start } : b).filter((b) => b.date === ds).map((b) => ({ ...b, src: 'item', name: b.title })).concat(tb).map((b) => { const p = pal[b.kind] || pal.other, dragging = !!(wdg && wdg.id === b.id && wdg.moved); return { title: b.title, label: 'Edit ' + b.name + ', ' + tm(b.start) + ' to ' + tm(b.start + b.dur) + '. Drag to move.', top: wpx(b.start), h: Math.max(14, wpx(b.start + b.dur) - wpx(b.start)), bg: p[0], accent: p[1],
+      const tb = st.dayPlan.filter((b) => taskById(b.taskId)).map((b) => wdg && wdg.id === b.id ? { ...b, date: wdg.date, start: wdg.start } : b).filter((b) => b.date === ds).map((b) => { const t = taskById(b.taskId); return { id: b.id, src: 'task', taskId: t.id, start: b.start, dur: durOf(t), name: t.title, title: (doneOn(t, b.date) ? '✓ ' : '') + t.title, kind: doneOn(t, b.date) ? 'done' : (t.kind && pal[t.kind] ? t.kind : 'task') }; });
+      const blocks = st.weekItems.map((b) => wdg && wdg.id === b.id ? { ...b, date: wdg.date, start: wdg.start } : b).filter((b) => b.date === ds).map((b) => ({ ...b, src: 'item', name: b.title })).concat(tb).concat(weekReps.filter((b) => b.date === ds)).map((b) => { const p = pal[b.kind] || pal.other, dragging = !!(wdg && wdg.id === b.id && wdg.moved); return { title: b.title, label: 'Edit ' + b.name + ', ' + tm(b.start) + ' to ' + tm(b.start + b.dur) + '. Drag to move.', top: wpx(b.start), h: Math.max(14, wpx(b.start + b.dur) - wpx(b.start)), bg: p[0], accent: p[1],
         z: dragging ? 20 : 1, shadow: dragging ? '0 6px 14px rgba(43, 42, 39, 0.28)' : 'none', cursor: dragging ? 'grabbing' : 'grab',
         down: (e) => {
           if (e.button && e.button !== 0) return;
           let cols = []; try { cols = Array.prototype.slice.call(document.querySelectorAll('.weekcol')).map((el) => ({ date: el.getAttribute('data-date'), r: el.getBoundingClientRect() })); } catch (er) {}
-          const d = { id: b.id, src: b.src, taskId: b.taskId, dur: b.dur, sx: e.clientX, sy: e.clientY, start: b.start, date: ds, cols, moved: false };
+          const d = { id: b.id, src: b.src, rid: b.rid, taskId: b.taskId, dur: b.dur, sx: e.clientX, sy: e.clientY, start: b.start, date: ds, cols, moved: false };
           this.wdrag = d;
           // Follow the pointer on the window: the block re-renders in a new day column while it moves.
           const mv = (ev) => {
@@ -213,15 +264,16 @@ export default class ScheduleMobileLogic extends DCLogic {
             const g = this.state.wDrag;
             if (!d.moved || !g || ev.type === 'pointercancel') { if (g) this.setState({ wDrag: null }); return; }
             this.wJustDragged = true; setTimeout(() => { this.wJustDragged = false; }, 300);
+            if (d.src === 'repeat') { this.setState({ wDrag: null }); return moveOcc(d.rid, d.date, g.date, g.start); }
             if (d.src === 'item') this.setState({ wDrag: null, weekItems: this.state.weekItems.map((x) => x.id === d.id ? { ...x, date: g.date, start: g.start } : x) });
             else this.setState({ wDrag: null, dayPlan: this.state.dayPlan.filter((x) => !(x.id !== d.id && x.taskId === d.taskId && x.date === g.date)).map((x) => x.id === d.id ? { ...x, date: g.date, start: g.start } : x) });
           };
           try { window.addEventListener('pointermove', mv); window.addEventListener('pointerup', done); window.addEventListener('pointercancel', done); } catch (er) {}
         },
         move: () => {}, up: () => {}, cancel: () => {},
-        edit: (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (this.wJustDragged) return; this.setState({ ed: { mode: b.src, id: b.id, taskId: b.taskId, date: ds, title: b.name, from: hhmm(b.start), to: hhmm(b.start + b.dur), kind: b.src === 'task' ? ((taskById(b.taskId) || {}).kind || 'task') : b.kind, note: b.src === 'task' ? ((taskById(b.taskId) || {}).note || '') : '', err: '' } }); } }; });
+        edit: (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (this.wJustDragged) return; if (b.src === 'repeat') return openRepEd(b.rid, ds); this.setState({ ed: { mode: b.src, id: b.id, taskId: b.taskId, date: ds, title: b.name, from: hhmm(b.start), to: hhmm(b.start + b.dur), kind: b.src === 'task' ? ((taskById(b.taskId) || {}).kind || 'task') : b.kind, note: b.src === 'task' ? ((taskById(b.taskId) || {}).note || '') : '', err: '' } }); } }; });
       const open = () => this.setState({ cur: ds, view: 'day' });
-      const tapNew = (e) => { if (this.wJustDragged) return; if (e.target && e.target.closest && e.target.closest('[data-wblock]')) return; const r = e.currentTarget.getBoundingClientRect(); const m = Math.max(START, Math.min(END - 60, Math.floor((START + (e.clientY - r.top) / r.height * TOTAL) / SNAP) * SNAP)); this.setState({ ed: { mode: 'new', date: ds, title: '', from: hhmm(m), to: hhmm(m + 60), kind: KINDS[0][0], err: '' } }); };
+      const tapNew = (e) => { if (this.wJustDragged) return; if (e.target && e.target.closest && e.target.closest('[data-wblock]')) return; const r = e.currentTarget.getBoundingClientRect(); const m = Math.max(START, Math.min(END - 60, Math.floor((START + (e.clientY - r.top) / r.height * TOTAL) / SNAP) * SNAP)); if (this.state.clip) return pasteAt(ds, m); this.setState({ ed: { mode: 'new', date: ds, title: '', from: hhmm(m), to: hhmm(m + 60), kind: KINDS[0][0], err: '' } }); };
       const allDay = monthChips(ds);
       return { allDay, dow: DOW[i].toUpperCase(), num: d.getDate(), sel, weight: isT ? 700 : 400, numColor: isT ? '#B5562E' : '#2B2A27', line: isT ? '#E8A838' : '#ECE6DA', bg: isT ? '#FFFBEA' : '#FCFAF6', outline: 'none', label: 'Open ' + DOWL[i] + ' ' + MON[d.getMonth()] + ' ' + d.getDate() + ' in day view', blocks, open, tapNew, date: ds };
     });
@@ -232,7 +284,7 @@ export default class ScheduleMobileLogic extends DCLogic {
       .concat(dayRaw.map((b) => { const p = taskPal(b), t = taskById(b.taskId); return { start: b.start, title: (b.done ? '✓ ' : '') + b.title, sub: tm(b.start) + '–' + tm(b.start + b.dur) + ' · ' + (taskTag(b) || 'To-do') + (t.mins ? ', ' + dur(t.mins) + ' allocated' : ''), accent: p[1], bg: p[0], removeLabel: 'Unschedule ' + b.title, remove: () => this.setState({ dayPlan: this.state.dayPlan.filter((x) => x.id !== b.id) }) }; }))
       .sort((a, b) => a.start - b.start);
     const wTodo = tasks.filter((t) => !t.done && !schedFor(t.id)).map((t) => ({ title: t.title, sub: t.mins ? dur(t.mins) : '30 min', label: 'Schedule ' + t.title + ' on this day at the From time', pick: () => { const s0 = toMin(this.state.wStart); if (isNaN(s0)) return this.setState({ wErr: 'Pick a From time first.' }); place(t, s0); this.setState({ wErr: '' }); } }));
-    const kindChips = (cur, key) => KINDS.map(([id, label]) => { const on = cur === id, p = pal[id]; return { label, on, dot: p[1], bg: on ? p[0] : '#FFFFFF', border: on ? p[1] : '#D8D1C2', pick: () => key ? this.setState({ [key]: id }) : this.setState({ ed: { ...this.state.ed, kind: on && this.state.ed.mode === 'task' ? 'task' : id } }),
+    const kindChips = (cur, key) => KINDS.map(([id, label]) => { const on = cur === id, p = pal[id]; return { label, on, dot: p[1], bg: on ? p[0] : '#FFFFFF', border: on ? p[1] : '#D8D1C2', pick: () => key ? this.setState({ [key]: id }) : this.setState({ ed: { ...this.state.ed, kind: on && (this.state.ed.mode === 'task' || (this.state.ed.mode === 'repeat' && this.state.ed.taskId)) ? 'task' : id } }),
       custom: canDelete(id), padR: canDelete(id) ? 2 : 10, removeLabel: 'Delete the ' + label + ' tag', remove: () => removeTag(id) }; });
     const closeMTag = () => { if (this._mTagAway) { document.removeEventListener('click', this._mTagAway, true); this._mTagAway = null; } this.setState({ mTagMenu: false, mTagDraft: null, mTagErr: '' }); };
     const dtErrOf = (h, m) => Number(h || 0) > 9 ? 'Hours can be 9 at most.' : Number(m || 0) > 60 ? 'Minutes can’t be more than 60.' : '';
@@ -246,7 +298,7 @@ export default class ScheduleMobileLogic extends DCLogic {
     };
     const removeTag = (id) => {
       const s2 = this.state, fix = (arr) => arr.map((b) => (b.kind === id ? { ...b, kind: 'other' } : b));
-      this.setState({ customTags: (s2.customTags || []).filter((tg) => tg.id !== id), hiddenKinds: isCustom(id) ? (s2.hiddenKinds || []) : (s2.hiddenKinds || []).concat([id]), weekItems: fix(s2.weekItems), monthItems: fix(s2.monthItems), tasks: (s2.tasks || []).map((t) => (t.kind === id ? { ...t, kind: isCustom(id) ? 'other' : null } : t)),
+      this.setState({ customTags: (s2.customTags || []).filter((tg) => tg.id !== id), hiddenKinds: isCustom(id) ? (s2.hiddenKinds || []) : (s2.hiddenKinds || []).concat([id]), weekItems: fix(s2.weekItems), monthItems: fix(s2.monthItems), repeats: fix(s2.repeats || []), tasks: (s2.tasks || []).map((t) => (t.kind === id ? { ...t, kind: isCustom(id) ? 'other' : null } : t)),
         ed: s2.ed && s2.ed.kind === id ? { ...s2.ed, kind: s2.ed.mode === 'task' ? 'task' : 'other' } : s2.ed, wKind: s2.wKind === id ? 'other' : s2.wKind, mKind: s2.mKind === id ? 'other' : s2.mKind });
     };
     const addTag = (where) => {
@@ -280,6 +332,12 @@ export default class ScheduleMobileLogic extends DCLogic {
     const ed = st.ed;
     const setEd = (o) => this.setState({ ed: { ...this.state.ed, ...o } });
     const edMins = ed ? toMin(ed.to) - toMin(ed.from) : 0;
+    const edRule = ed && ed.mode === 'repeat' ? reps.find((r) => r.id === ed.rid) || null : null;
+    const edRep = ed ? (ed.rep || R.draftOf(null)) : null;
+    const edAnchor = edRule ? edRule.startDate : ed ? ed.date : '';
+    const setRep = (o) => { const cur = this.state.ed; this.setState({ ed: { ...cur, rep: { ...(cur.rep || R.draftOf(null)), ...o }, err: '' } }); };
+    const edTaskObj = ed && ed.taskId != null ? taskById(ed.taskId) : null;
+    const closeEd = { ed: null, tagDraft: null, tagErr: '' };
     const pushTaskEdit = (taskId, text, planSec, note, kind) => {
       this.setState({ tasks: this.state.tasks.map((t) => t.id === taskId ? { ...t, text, plan: planSec, note: note != null ? note : t.note, kind: kind !== undefined ? kind : (t.kind || null) } : t) });
     };
@@ -359,9 +417,33 @@ export default class ScheduleMobileLogic extends DCLogic {
       };
     });
     const edVals = {
-      edNoteOn: !!ed && ed.mode === 'task', edNote: ed ? ed.note || '' : '', edOnNote: (e) => setEd({ note: e.target.value }),
-      edOn: !!ed, edPickers, edHeading: !ed ? '' : ed.mode === 'new' ? 'Add to your week' : ed.mode === 'task' ? 'Edit to-do task' : 'Edit item',
-      edDate: ed ? longDate(ed.date) : '',
+      edNoteOn: !!ed && (ed.mode === 'task' || (ed.mode === 'repeat' && !!ed.taskId)), edNote: ed ? ed.note || '' : '', edOnNote: (e) => setEd({ note: e.target.value }),
+      edOn: !!ed, edPickers, edHeading: !ed ? '' : ed.mode === 'new' ? 'Add to your week' : ed.mode === 'repeat' ? (ed.taskId ? 'Edit repeating task' : 'Edit repeating item') : ed.mode === 'task' ? 'Edit to-do task' : 'Edit item',
+      edDate: ed ? longDate(ed.date) + (edRule ? ' · ↻ ' + R.describe(edRule) : '') : '',
+      edRepOn: !!ed,
+      edRepPresets: !ed ? [] : [['none', 'Never'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['custom', 'Custom']].map(([id, label]) => { const on = edRep.preset === id; return { label, on, bg: on ? '#FBF3D9' : '#FFFFFF', border: on ? '#2B2A27' : '#D8D1C2',
+        pick: () => setRep({ preset: id, ...(id === 'custom' && !(edRep.weekdays || []).length ? { weekdays: [new Date(edAnchor + 'T12:00:00').getDay()] } : {}) }) }; }),
+      edRepCustom: !!ed && edRep.preset === 'custom', edRepEvery: ed ? String(edRep.every) : '1', edRepOnEvery: (e) => setRep({ every: e.target.value }),
+      edRepUnit: ed ? edRep.unit : 'week', edRepOnUnit: (e) => setRep({ unit: e.target.value }),
+      edRepDayWord: ed && Number(edRep.every) === 1 ? 'day' : 'days', edRepWeekWord: ed && Number(edRep.every) === 1 ? 'week' : 'weeks', edRepMonthWord: ed && Number(edRep.every) === 1 ? 'month' : 'months',
+      edRepWeekdaysOn: !!ed && edRep.preset === 'custom' && edRep.unit === 'week',
+      edRepDays: !ed ? [] : DOW.map((d, i) => { const on = (edRep.weekdays || []).includes(i); return { label: d.slice(0, 2), aria: DOWL[i], on, bg: on ? '#FBF3D9' : '#FFFFFF', border: on ? '#2B2A27' : '#D8D1C2',
+        pick: () => setRep({ weekdays: on ? edRep.weekdays.filter((x) => x !== i) : (edRep.weekdays || []).concat([i]) }) }; }),
+      edRepEndOn: !!ed && edRep.preset !== 'none', edRepMin: ed ? ed.date : '', edRepEnd: ed ? edRep.endDate || '' : '', edRepOnEnd: (e) => setRep({ endDate: e.target.value }),
+      edRepEndSet: !!(ed && edRep.endDate), edRepEndUnset: !(ed && edRep.endDate), edRepNoEnd: () => setRep({ endDate: '' }),
+      edRepSummary: (() => { if (!ed) return ''; const pt = R.patternFor(edRep, edAnchor); return pt ? R.describe({ ...pt, startDate: edAnchor }) + ', from ' + longDate(edAnchor) : ''; })(),
+      edRepSeriesNote: !!edRule,
+      edDoneOn: !!ed && !!edTaskObj && (ed.mode === 'repeat' || (ed.mode === 'task' && repeatingTask(ed.taskId))),
+      edDone: !!ed && !!edTaskObj && doneOn(edTaskObj, ed.date), edDoneLabel: ed ? 'Done on ' + longDate(ed.date) : '',
+      edToggleDone: () => { const cur = this.state.ed; if (!cur) return; this.setState({ repeats: R.toggleDone(this.state.repeats || [], cur.taskId, cur.date) }); },
+      edRemoveOn: !!edRule,
+      edRemDay: () => { if (edRule) this.setState({ repeats: R.skipDay(this.state.repeats || [], edRule.id, ed.date), ...closeEd }); },
+      edRemFuture: () => { if (edRule) this.setState({ repeats: R.endFrom(this.state.repeats || [], edRule.id, ed.date), ...closeEd }); },
+      edRemAll: () => { if (edRule) this.setState({ repeats: (this.state.repeats || []).filter((r) => r.id !== edRule.id), ...closeEd }); },
+      edCopyOn: !!ed && ed.mode !== 'new',
+      edCopy: () => { const cur = this.state.ed; if (!cur) return; const s0 = toMin(cur.from), d = Math.max(5, toMin(cur.to) - s0 || 30);
+        this.setState({ clip: cur.taskId != null ? { taskId: cur.taskId, title: cur.title, dur: d, start: s0 } : { taskId: null, title: cur.title, kind: cur.kind, dur: d, start: s0 }, ...closeEd }); },
+
       edTitle: ed ? ed.title : '', edOnTitle: (e) => setEd({ title: e.target.value, err: '' }),
       edKey: (e) => { if (e.key !== 'Enter' || e.isComposing) return; if (e.preventDefault) e.preventDefault(); this.renderVals().edSave(); },
       tagAddOn: st.tagDraft != null, tagAddOff: st.tagDraft == null, tagDraft: st.tagDraft || '',
@@ -382,7 +464,7 @@ export default class ScheduleMobileLogic extends DCLogic {
       edTodo: !ed ? [] : trayFor(ed.date).map((t) => ({ title: t.title, sub: t.mins ? dur(t.mins) : '30 min', label: 'Add ' + t.title + ' at ' + ed.from,
         pick: () => { const s0 = toMin(ed.from); if (isNaN(s0)) return setEd({ err: 'Pick a From time first.' }); const d = durOf(t), s3 = Math.max(START, Math.min(s0, END - d)); this.setState({ dayPlan: this.state.dayPlan.filter((b) => !(b.taskId === t.id && b.date === ed.date)).concat([{ id: 'p' + t.id + '-' + Date.now(), date: ed.date, start: s3, taskId: t.id }]), ed: null, tagDraft: null, tagErr: '' }); } })),
       edErrOn: !!(ed && ed.err), edErr: ed ? ed.err : '',
-      edCanDelete: !!ed && ed.mode !== 'new', edDeleteLabel: ed && ed.mode === 'task' ? 'Remove from day' : 'Delete',
+      edCanDelete: !!ed && ed.mode !== 'new' && ed.mode !== 'repeat', edDeleteLabel: ed && ed.mode === 'task' ? 'Remove from day' : 'Delete',
       edDelete: () => { if (!ed) return; if (ed.mode === 'task') this.setState({ dayPlan: st.dayPlan.filter((b) => b.id !== ed.id), ed: null, tagDraft: null, tagErr: '' }); else this.setState({ weekItems: st.weekItems.filter((b) => b.id !== ed.id), ed: null, tagDraft: null, tagErr: '' }); },
       edClose: () => this.setState({ ed: null, tagDraft: null, tagErr: '' }), edStop: (e) => { if (e && e.stopPropagation) e.stopPropagation(); },
       edSave: () => {
@@ -391,6 +473,39 @@ export default class ScheduleMobileLogic extends DCLogic {
         if (!title) return setEd({ err: 'Give it a name first.' });
         if (isNaN(s0) || isNaN(e0)) return setEd({ err: 'Pick a start and end time.' });
         if (e0 <= s0) return setEd({ err: 'End time needs to be after the start time.' });
+        // Repeats: turning one on, editing a series, or switching it off from this day.
+        {
+          const pt = R.patternFor(edRep, edAnchor), len = e0 - s0, isTask = ed.taskId != null;
+          if (pt && pt.endDate && pt.endDate < ed.date) return setEd({ err: 'The end date is before this day.' });
+          if (pt && this.state.repOff && ed.mode !== 'repeat') return setEd({ err: 'Repeats aren’t set up on the server yet: run the repeat_rules migration in Supabase (see README).' });
+          if (pt && isTask && !taskById(ed.taskId)) return setEd({ err: 'That task isn’t on your to-do list any more.' });
+          const fields = { title, kind: isTask ? 'other' : ed.kind, dur: len, start: s0 };
+          const newRule = (from, p) => ({ id: 'r' + Date.now(), taskId: isTask ? ed.taskId : null, ...fields, startDate: from, ...p, skip: [], doneDays: [] });
+          const taskEdit = () => { if (isTask) pushTaskEdit(ed.taskId, title, len * 60, (ed.note || '').trim(), ed.kind && ed.kind !== 'task' ? ed.kind : null); };
+          const s2 = this.state;
+          if (ed.mode === 'repeat') {
+            const r = edRule; if (!r) return this.setState(closeEd);
+            let repeats = s2.repeats || [], patch = {};
+            if (!pt) {
+              // Stop repeating from this day; keep earlier days, and this day as a one-off.
+              repeats = R.endFrom(repeats, r.id, ed.date);
+              if (isTask) patch.dayPlan = s2.dayPlan.filter((b) => !(b.taskId === ed.taskId && b.date === ed.date)).concat([{ id: 'p' + ed.taskId + '-' + Date.now(), date: ed.date, start: s0, taskId: ed.taskId }]);
+              else patch.weekItems = s2.weekItems.concat([{ id: 'w' + Date.now(), date: ed.date, start: s0, dur: len, title, kind: ed.kind }]);
+            } else if ((pt.unit !== r.unit || pt.every !== r.every || pt.weekdays.join() !== r.weekdays.join()) && ed.date > r.startDate) {
+              // A new pattern applies from this day; the old one ends the day before.
+              repeats = R.endFrom(repeats, r.id, ed.date).concat([newRule(ed.date, R.patternFor(edRep, ed.date))]);
+            } else repeats = repeats.map((x) => (x.id === r.id ? { ...x, ...fields, ...pt } : x));
+            this.setState({ repeats, ...patch, ...closeEd });
+            return taskEdit();
+          }
+          if (pt) {
+            const patch = { repeats: (s2.repeats || []).concat([newRule(ed.date, pt)]), ...closeEd };
+            if (ed.mode === 'item') patch.weekItems = s2.weekItems.filter((b) => b.id !== ed.id);
+            if (ed.mode === 'task') patch.dayPlan = s2.dayPlan.filter((b) => b.id !== ed.id);
+            this.setState(patch);
+            return taskEdit();
+          }
+        }
         if (ed.mode === 'new') return this.setState({ weekItems: st.weekItems.concat([{ id: 'w' + Date.now(), date: ed.date, start: s0, dur: e0 - s0, title, kind: ed.kind }]), ed: null, tagDraft: null, tagErr: '' });
         if (ed.mode === 'item') return this.setState({ weekItems: st.weekItems.map((b) => b.id === ed.id ? { ...b, title, start: s0, dur: e0 - s0, kind: ed.kind } : b), ed: null, tagDraft: null, tagErr: '' });
         this.setState({ dayPlan: st.dayPlan.map((b) => b.id === ed.id ? { ...b, start: s0 } : b), ed: null, tagDraft: null, tagErr: '' });
@@ -431,8 +546,8 @@ export default class ScheduleMobileLogic extends DCLogic {
       daySummary: [fixed.length ? fixed.length + (fixed.length === 1 ? ' item' : ' items') : '', dayRaw.length ? dayRaw.length + (dayRaw.length === 1 ? ' task' : ' tasks') + ' · ' + dur(planned) + ' planned' : 'No tasks planned'].filter(Boolean).join(' · '),
       dayAll: monthChips(st.cur), dayAllOn: monthChips(st.cur).length > 0,
       gridH, hourLines, dayBlocks: allBlocks,
-      gridCursor: selTaskObj ? 'copy' : 'default', gridBg: selTaskObj ? '#FFFDF4' : 'transparent',
-      gridClick: (e) => { if (!selTaskObj) return; if (e.target.closest && e.target.closest('[data-block]')) return; const r = e.currentTarget.getBoundingClientRect(); place(selTaskObj, fromY(e.clientY, r)); },
+      gridCursor: selTaskObj || st.clip ? 'copy' : 'default', gridBg: selTaskObj || st.clip ? '#FFFDF4' : 'transparent',
+      gridClick: (e) => { if (!selTaskObj) { if (st.clip && !(e.target.closest && e.target.closest('[data-block]'))) { const r = e.currentTarget.getBoundingClientRect(); pasteAt(st.cur, snap(fromY(e.clientY, r))); } return; } if (e.target.closest && e.target.closest('[data-block]')) return; const r = e.currentTarget.getBoundingClientRect(); place(selTaskObj, fromY(e.clientY, r)); },
       showNow: st.cur === today && nowMin > START && nowMin < END, nowTop: minToPx(nowMin),
       hasPreview: !!st.preview, pvTop: st.preview ? minToPx(st.preview.start) : 0, pvH: st.preview ? Math.max(22, minToPx(st.preview.start + st.preview.dur) - minToPx(st.preview.start)) : 0,
       pvText: st.preview ? 'Drop · ' + tm(st.preview.start) + '–' + tm(st.preview.start + st.preview.dur) : '',
@@ -455,6 +570,10 @@ export default class ScheduleMobileLogic extends DCLogic {
       noteText: (st.notes || {})[st.cur] || '',
       onNote: (e) => this.setState({ notes: { ...(this.state.notes || {}), [this.state.cur]: e.target.value } }),
       ...edVals,
+      clipOn: !!st.clip && st.view !== 'month',
+      clipText: st.clip ? 'Copied “' + st.clip.title + '”. ' + (st.view === 'week' ? 'Tap an empty spot on any day to paste it.' : 'Tap a time to paste it here, or go to another day first.') + ' Paste as often as you like.' : '',
+      clipDone: () => this.setState({ clip: null }),
+      repErrOn: !!st.repErr, repErr: st.repErr || '',
       monthDow: ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((t) => ({ t })), monthCells,
       mPanelTitle: longDate(st.cur), mList, mEmpty: !mList.length,
       mTitle: st.mTitle, mOnTitle: (e) => this.setState({ mTitle: e.target.value, mErr: '' }),

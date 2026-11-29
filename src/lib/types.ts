@@ -57,5 +57,12 @@ export interface BoardItem {
   x: number; y: number; z: number; kept: boolean; expires_at: string | null; created_at: string;
 }
 
+/** A repeating task or item (Schedule → Repeat). task_id set → a to-do task repeats, ticked per day in done_days. */
+export interface RepeatRuleRow {
+  id: string; task_id: string | null; title: string; kind: ItemKind; tag_id?: string | null; duration_min: number;
+  start_day: string; start_min: number; unit: "day" | "week" | "month"; every: number; weekdays: number[];
+  end_day: string | null; skip_days: string[]; done_days: string[];
+}
+
 /** A user's own tag for week/month items; color is an index into the board's tag palette (0–5). */
 export interface ScheduleTag { id: string; label: string; color: number }

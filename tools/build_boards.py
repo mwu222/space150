@@ -11,6 +11,8 @@ Run from the project folder:  python3 tools/build_boards.py
 import os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE); sys.dont_write_bytecode = True
+import schedule_patches  # noqa: E402
 PROJ, OUT = f"{HERE}/design", os.path.join(os.path.dirname(HERE), "src", "boards")
 import tempfile
 TMP = tempfile.mkdtemp()
@@ -55,7 +57,7 @@ def markup_login(s, n):
     return s
 
 def markup_schedule(s, n):
-    return s
+    return schedule_patches.markup(s, n, sub)   # copy/paste and repeats
 
 def markup_study(s, n):
     return s
@@ -106,7 +108,7 @@ def logic_schedule(s, n):
     s = sub(s, re.compile(r"  componentDidMount\(\) \{\n    const pull = .*?\n  \}\n", re.S).pattern, "  componentDidMount() {}\n", n, 1, regex=True)
     s = sub(s, re.compile(r"    const noteSnap = .*?\n    if \(noteSnap .*?\n    const planSnap = .*?\n    if \(planSnap .*?\n", re.S).pattern, "", n, 1, regex=True)
     s = sub(s, "      try { const q = JSON.parse(window.localStorage.getItem('space150.todoEdits') || '[]'); q.push({ id: taskId, text, plan: planSec }); window.localStorage.setItem('space150.todoEdits', JSON.stringify(q)); } catch (e) {}\n", "", n, 1)
-    return s
+    return schedule_patches.logic(s, n, sub)   # copy/paste and repeats
 
 def logic_study(s, n):
     return s

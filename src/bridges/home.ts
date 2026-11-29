@@ -6,7 +6,9 @@ import * as B from "../lib/api/board";
 import * as F from "../lib/api/friends";
 import { focusForDay, getTimerSettings, logFocus, saveTimerSettings, starCalendar } from "../lib/api/timer";
 import { logOut, updateMyProfile, usernameAvailable } from "../lib/api/auth";
-import { localDay } from "../lib/supabase";
+import { localDay, sb } from "../lib/supabase";
+import { listRepeatRules, updateRepeatRule } from "../lib/api/schedule";
+import * as R from "../lib/repeat";
 import { headerVals } from "./header";
 import { isAdmin, listAccessRequests } from "../lib/api/access";
 
@@ -53,6 +55,9 @@ export function makeHome(Base, board: { w: number; h: number }) {
       void this.loadAll();
       void this.loadAdmin();
       this.offTasks = T.onTasksChange(() => void this.loadTasks());
+      // A repeating task is ticked per day (repeat_rules.done_days); here that day is today.
+      this.repCh = sb().channel("home-repeats-" + Math.random().toString(36).slice(2))
+        .on("postgres_changes", { event: "*", schema: "public", table: "repeat_rules" }, () => void this.loadTasks()).subscribe();
       this.offBoard = B.onBoardChange(this.ctx.current.profile.id, () => void this.loadBoard());
       this.flushIv = setInterval(() => void this.flush("tick"), 120000);
       this.onHide = () => { if (document.visibilityState === "hidden") void this.flush("hide"); };
@@ -71,6 +76,7 @@ export function makeHome(Base, board: { w: number; h: number }) {
     componentWillUnmount() {
       super.componentWillUnmount?.();
       this.offTasks?.(); this.offBoard?.(); clearInterval(this.flushIv);
+      if (this.repCh) void sb().removeChannel(this.repCh);
       document.removeEventListener("visibilitychange", this.onHide);
       window.removeEventListener("space150:open-friends", this.onOpenFriends);
       window.removeEventListener("space150:friends", this.onFriends);
@@ -81,7 +87,7 @@ export function makeHome(Base, board: { w: number; h: number }) {
 
     async loadAll() {
       try {
-        const [tasks, focus, settings] = await Promise.all([T.listTasks(), focusForDay(), getTimerSettings()]);
+        const [tasks, focus, settings] = await Promise.all([T.listTasks(), focusForDay(), getTimerSettings(), this.loadRules()]);
         const s = settings;
         const patch = {
           tasks: tasks.filter(shownToday).map((t) => this.mapTask(t)), focusToday: focus.focus_sec,
@@ -97,13 +103,14 @@ export function makeHome(Base, board: { w: number; h: number }) {
     mapTask(t) {
       const pend = this.pending && this.pending.task === t.id ? this.pending.sec : 0;
       const local = (this.state.tasks || []).find((x) => x.id === t.id);
-      return { id: t.id, text: t.text, done: t.done, logged: t.logged_sec + pend, plan: t.plan_sec || undefined, pomos: t.pomodoros, pomoLogged: local?.pomoLogged || 0 };
+      return { id: t.id, text: t.text, done: R.isDoneOn(t, localDay(), this.rules || []), logged: t.logged_sec + pend, plan: t.plan_sec || undefined, pomos: t.pomodoros, pomoLogged: local?.pomoLogged || 0 };
     }
+    async loadRules() { this.rules = await listRepeatRules().then((rows) => rows.map((r) => R.fromRow(r)), () => []); }
     async loadTasks() {
       try {
         if (this.taskWrites) { setTimeout(() => void this.loadTasks(), 400); return; }
         const rev = this.taskRev || 0;
-        const rows = await T.listTasks();
+        const [rows] = await Promise.all([T.listTasks(), this.loadRules()]);
         if (rev !== (this.taskRev || 0) || this.taskWrites) { setTimeout(() => void this.loadTasks(), 400); return; }   // edited while loading
         const localOnly = (this.state.tasks || []).filter((t) => !isServerId(t.id));
         this.serverSet({ tasks: rows.filter(shownToday).map((t) => this.mapTask(t)).concat(localOnly) });
@@ -286,6 +293,14 @@ export function makeHome(Base, board: { w: number; h: number }) {
             const dup = this.state.tasks.some((x) => x.id === row.id);
             this.serverSet({ tasks: dup ? this.state.tasks.filter((x) => x.id !== t.id) : this.state.tasks.map((x) => (x.id === t.id ? { ...x, id: row.id } : x)), active: this.state.active === t.id ? row.id : this.state.active });
           }).catch((e) => this.fail(e));
+        } else if (isServerId(t.id) && (this.rules || []).some((r) => r.taskId === t.id) && (o.text !== t.text || o.done !== t.done || (o.plan || null) !== (t.plan || null))) {
+          // Repeating task: the tick is for today only; the task itself stays on the list.
+          if (o.done !== t.done) {
+            const before = this.rules, after = R.toggleDone(before, t.id, localDay());
+            this.rules = after;
+            for (const r of after) { const b = before.find((x) => x.id === r.id); if (b && b.doneDays !== r.doneDays) this.trackTask(updateRepeatRule(r.id, { done_days: r.doneDays })).catch((e) => this.fail(e)); }
+          }
+          if (o.text !== t.text || (o.plan || null) !== (t.plan || null)) this.trackTask(T.updateTask(t.id, { text: t.text, plan_sec: t.plan || null })).catch((e) => this.fail(e));
         } else if (isServerId(t.id) && (o.text !== t.text || o.done !== t.done || (o.plan || null) !== (t.plan || null))) {
           this.trackTask(T.updateTask(t.id, { text: t.text, done: t.done, plan_sec: t.plan || null })).catch((e) => this.fail(e));
         }
