@@ -34,6 +34,7 @@ tools/              the design boards and the converter that produced src/boards
 
 `tools/build_boards.py` also makes a few small, listed changes so the boards use real data:
 - sample friends, posts and tasks are replaced by yours
+- the lamp's friends panel on Home gets a post button for each friend (`tools/lamp_patches.py`)
 - Schedule gets copy/paste and repeats (`tools/schedule_patches.py`; the date rules are in `src/lib/repeat.ts`). If a redesigned board changes the markup these patches look for, the build stops and names the patch that no longer matches.
 - the "[Image]" placeholder becomes your photo
 - the friend photo button opens a real file picker

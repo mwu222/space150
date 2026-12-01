@@ -13,6 +13,7 @@ import os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.dont_write_bytecode = True
 import schedule_patches  # noqa: E402
+import lamp_patches  # noqa: E402
 PROJ, OUT = f"{HERE}/design", os.path.join(os.path.dirname(HERE), "src", "boards")
 import tempfile
 TMP = tempfile.mkdtemp()
@@ -46,7 +47,7 @@ def markup_main(s, n):
     s = s[:i] + '<label for="fpfile"' + s[i + len('<button onClick="{{pickFile}}"'):j] + '</label><input id="fpfile" type="file" accept="image/*" onChange="{{pickFileReal}}" style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden">' + s[j + len("</button>"):]
     s = sub(s, '<a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 16px; text-decoration: none; font-size: 14px; border-top: 1px dashed #ECE6DA">Log out</a>',
             '<a href="#" onClick="{{logOut}}" style="display: flex; align-items: center; min-height: 44px; padding: 0 16px; text-decoration: none; font-size: 14px; border-top: 1px dashed #ECE6DA">Log out</a>', n, 1)
-    return s
+    return lamp_patches.markup(s, n, sub)   # post from the lamp's friends panel
 
 def markup_login(s, n):
     # The design's "[N] people are in their space right now" can't be known before you log in.
@@ -94,7 +95,7 @@ def logic_main(s, n):
             ".filter(({ g, i }) => !(st.deleted || {})[g.bid ? 'b:' + g.bid : 'd' + i]).map(({ g, i }) => {\n      const id = g.bid ? 'b:' + g.bid : 'd' + i, dim = g.bid ? [g.x, g.y, g.w, g.h] : (initD[i] || [16, 16, 160, 92]),", n)
     s = sub(s, "if (f) this.setState({ bpFile: f.name });", "if (f) { this.ext.stashFile('board', f); this.setState({ bpFile: f.name }); }", n)
     s = sub(s, "'[photo.jpg] ready to send — tap to change'", "(this.ext.fileName('friend') || 'Photo') + ' ready to send — tap to change'", n)
-    return s
+    return lamp_patches.logic(s, n, sub)   # post from the lamp's friends panel
 
 def logic_login(s, n):
     s = sub(s, "const emailOk = s.email.trim().length > 2;", "const emailOk = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(s.email.trim());", n)

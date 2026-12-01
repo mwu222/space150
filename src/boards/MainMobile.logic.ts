@@ -515,7 +515,7 @@ export default class MainMobileLogic extends DCLogic {
         this.setState({ friendsOpen: open, composeFor: null, settingsOpen: false });
         // A click anywhere outside the lamp and its friends list closes it.
         if (open) setTimeout(() => {
-          this._friendsAway = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.lampwrap')) return; document.removeEventListener('click', this._friendsAway, true); this._friendsAway = null; this.setState({ friendsOpen: false, composeFor: null }); };
+          this._friendsAway = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.lampwrap, [data-friend-compose]')) return; document.removeEventListener('click', this._friendsAway, true); this._friendsAway = null; this.setState({ friendsOpen: false, composeFor: null }); };
           document.addEventListener('click', this._friendsAway, true);
         }, 0);
       },
