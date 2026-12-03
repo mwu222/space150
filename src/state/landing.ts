@@ -6,4 +6,6 @@ export const landing = {
   linkError: params.get("error_code") || params.get("error") || "",
   /** Opened from a sign-up confirmation email. */
   fromSignup: params.get("type") === "signup",
+  /** Opened from a "reset your password" email. */
+  fromRecovery: params.get("type") === "recovery",
 };

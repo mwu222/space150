@@ -85,7 +85,7 @@ function Pages() {
 
 const VerifyKlass = [makeVerify(VerifyLogic as any), makeVerify(VerifyMobileLogic as any)];
 const VerifyViews = [VerifyView, VerifyMobileView];
-type VerifyProps = { mode: "verified" | "sent" | "expired" | "requested" | "setpw"; email?: string; name?: string; signedIn?: boolean; onGo?: () => void; onBack?: () => void };
+type VerifyProps = { mode: "verified" | "sent" | "expired" | "requested" | "setpw"; email?: string; name?: string; signedIn?: boolean; reset?: boolean; onGo?: () => void; onBack?: () => void };
 function VerifyPage(props: VerifyProps & { phone: boolean }) {
   const i = props.phone ? 1 : 0;
   const Klass = VerifyKlass[i] as any, View = VerifyViews[i] as any;
@@ -103,7 +103,7 @@ function RequestsPage({ phone }: { phone: boolean }) {
 }
 
 function Gate() {
-  const { session, profile, loading } = useAuth();
+  const { session, profile, loading, recovering, endRecovery } = useAuth();
   const phone = useIsPhone();
   const { pathname } = useLocation();
   const nav = useNavigate();
@@ -128,6 +128,9 @@ function Gate() {
       email="" name={profile?.display_name || ""} signedIn={!!session} onGo={() => nav("/", { replace: true })} onBack={() => nav("/", { replace: true })} />;
   }
   if (!session && sent) return <VerifyPage key={(phone ? "sm" : "sd") + sent.kind} phone={phone} mode={sent.kind} email={sent.email} name={sent.name} onBack={() => setSent(null)} />;
+  // Opened a "reset your password" link: choose the new password first.
+  if (session && profile && recovering)
+    return <VerifyPage key={phone ? "rpm" : "rpd"} phone={phone} mode="setpw" reset email="" name={profile.display_name} signedIn onGo={() => { endRecovery(); nav("/", { replace: true }); }} />;
   // Invited people choose a password the first time they arrive.
   if (session && session.user?.user_metadata?.needs_password && profile)
     return <VerifyPage key={phone ? "pm" : "pd"} phone={phone} mode="setpw" email="" name={profile.display_name} signedIn onGo={() => nav("/", { replace: true })} />;

@@ -39,6 +39,12 @@ export async function sendPasswordReset(email: string, redirectTo: string) {
   if (error) throw new Error(error.message);
 }
 
+/** After opening a reset link: save the new password. */
+export async function setNewPassword(password: string) {
+  const { error } = await sb().auth.updateUser({ password });
+  if (error) throw new Error(error.message);
+}
+
 export async function getMyProfile(): Promise<Profile> {
   const id = await myId();
   return unwrap(await sb().from("profiles").select("*").eq("id", id).single()) as Profile;

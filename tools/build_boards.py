@@ -55,6 +55,9 @@ def markup_login(s, n):
     # The CTA link "goes to Home" in the design; in the app it logs in / signs up.
     s = sub(s, r'<a href="Main(Mobile)?\.dc\.html" style="display: flex;', '<a href="#" onClick="{{submit}}" style="display: flex;', n, 1, regex=True)
     s = sub(s, '<a href="#" style="font-size: 13px">Forgot password?</a>', '<a href="#" onClick="{{forgot}}" style="font-size: 13px">Forgot password?</a>', n)
+    # Good news ("We've emailed you a link…") shows in green; errors stay red.
+    s = sub(s, '<div role="alert" style="font-size: 14px; color: #9A3B1C; background: #FBE9E2; border-radius: 3px; padding: 10px 12px">{{errorText}}</div>',
+            '<div role="{{msgRole}}" style="font-size: 14px; color: {{msgFg}}; background: {{msgBg}}; border-radius: 3px; padding: 10px 12px">{{errorText}}</div>', n, 1)
     return s
 
 def markup_schedule(s, n):

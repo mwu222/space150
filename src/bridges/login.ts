@@ -49,6 +49,8 @@ export function makeLogin(Base) {
       if (this.busy) v.cta = "ONE MOMENT…";
       if (this.msg) { v.showError = true; v.errorText = this.msg; }
       else if (this.ok) { v.showError = true; v.errorText = this.ok; }
+      const good = !this.msg && !!this.ok && v.errorText === this.ok;
+      Object.assign(v, good ? { msgRole: "status", msgFg: "#3E6B33", msgBg: "#EEF3E8" } : { msgRole: "alert", msgFg: "#9A3B1C", msgBg: "#FBE9E2" });
       return v;
     }
   };
