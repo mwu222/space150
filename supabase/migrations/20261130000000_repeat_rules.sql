@@ -20,6 +20,10 @@ create table if not exists public.repeat_rules (
   done_days    date[] not null default '{}',       -- days a repeating to-do task was ticked done
   created_at   timestamptz not null default now()
 );
+-- If an earlier version of this table already exists, add the columns it may be missing.
+alter table public.repeat_rules add column if not exists tag_id uuid references public.schedule_tags(id) on delete set null;
+alter table public.repeat_rules add column if not exists done_days date[] not null default '{}';
+
 create index if not exists repeat_rules_user_idx on public.repeat_rules (user_id);
 
 alter table public.repeat_rules enable row level security;
