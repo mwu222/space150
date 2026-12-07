@@ -42,13 +42,18 @@ export async function unplaceTask(id: string) {
 export async function listMonthItems(from: string, to: string): Promise<MonthItem[]> {
   return unwrap(await sb().from("month_items").select("*").gte("day", from).lte("day", to).order("day")) as MonthItem[];
 }
-export async function addMonthItem(i: { day: string; title: string; kind: ItemKind; tag_id?: string | null }) {
+export async function addMonthItem(i: { day: string; title: string; kind: ItemKind; tag_id?: string | null; end_day?: string | null; start_min?: number | null; end_min?: number | null }) {
   const user_id = await myId();
   return unwrap(await sb().from("month_items").insert({ user_id, ...i, title: i.title.trim() }).select().single()) as MonthItem;
 }
-/** Changing a month item's type (e.g. its tag was deleted). */
+/** Editing a month item (name, tag, dates, times), or changing its type when its tag was deleted. */
 export async function updateMonthItem(id: string, patch: Partial<Omit<MonthItem, "id">>) {
   return unwrap(await sb().from("month_items").update(patch).eq("id", id).select().single()) as MonthItem;
+}
+/** False until the month_items migration (end_day, start_min, end_min) has been run. */
+export async function monthItemsHaveSpans(): Promise<boolean> {
+  const { error } = await sb().from("month_items").select("end_day,start_min,end_min").limit(1);
+  return !error;
 }
 export async function deleteMonthItem(id: string) {
   unwrap(await sb().from("month_items").delete().eq("id", id));

@@ -15,6 +15,10 @@ You need Node.js 20+ and your Supabase project, with every backend migration pus
 
 Repeating tasks and items need one new table. In Supabase, open **SQL Editor → New query**, paste `supabase/migrations/20261130000000_repeat_rules.sql` and click **Run** (or copy the file into the backend's `supabase/migrations/` and run `npx supabase db push --linked`). Until then everything else works, and the editor says repeats aren't set up yet.
 
+## Month items that span days: one-time setup
+
+Month items with an end date or a time need three new columns. In Supabase's **SQL Editor**, run `supabase/migrations/20261207000000_month_item_spans.sql` (or push it with the backend's migrations). Until then, the Month editor still saves name, tag and date changes and says why spans and times can't be saved yet.
+
 ## How it fits together
 
 ```
@@ -35,6 +39,7 @@ tools/              the design boards and the converter that produced src/boards
 `tools/build_boards.py` also makes a few small, listed changes so the boards use real data:
 - sample friends, posts and tasks are replaced by yours
 - the lamp's friends panel on Home gets a post button for each friend (`tools/lamp_patches.py`)
+- Schedule's Month view gets an item editor: span days, times, rename, retag, move (`tools/month_patches.py`)
 - Schedule gets copy/paste and repeats (`tools/schedule_patches.py`; the date rules are in `src/lib/repeat.ts`). If a redesigned board changes the markup these patches look for, the build stops and names the patch that no longer matches.
 - the "[Image]" placeholder becomes your photo
 - the friend photo button opens a real file picker
@@ -53,6 +58,7 @@ The same as before: GitHub Desktop → commit → push, and Vercel deploys it. K
   - Pomodoro saves when each focus session finishes, so the 🍅 count stays right.
 - **Copy and paste (Schedule):** tap a block to open it, press **Copy**, then tap a time on any day (Day view) or an empty spot (Week view) to paste. Keep pasting; press **Done** on the yellow bar to stop. A copied to-do task is scheduled again on that day (same task); a copied class or event becomes a new item.
 - **Repeats (Schedule):** in a block's pop-up pick **Daily, Weekly, Monthly** or **Custom** (every N days/weeks/months, chosen weekdays, optional end date). Repeating blocks show ↻. Dragging one, or its ×, changes only that day. In the pop-up, **Remove** offers *this day only*, *this & all future days* (earlier days stay) or *every day*; name, time, length, note and tag edits apply to the whole series; changing the pattern from a later day starts the new pattern from that day.
+- **Month items (Schedule → Month):** tap an item in a day, or in the list under the calendar, to edit it: name, tag, start and end date (a later end date makes it span several days; it shows on each of them, with ↳ on the following days) and an optional time instead of All day. Esc or Cancel closes it.
 - **Ticking a repeating to-do task** marks that one day done: Home's checkbox ticks today, and a block's pop-up has a **Done on [day]** box. The task stays on your list for its other days.
 - **Deleting a whiteboard item** waits for the board's 5-second Undo before it's actually removed.
 - **The board sizes differ:** the desktop board is 1000×720 and the phone board is 640×840. Items placed on one are kept inside the other's edges.

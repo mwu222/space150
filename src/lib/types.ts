@@ -27,7 +27,8 @@ export interface StarDay { day: string; focus_sec: number; coins: number }
 
 export interface ScheduleItem { id: string; day: string; start_min: number; duration_min: number; title: string; kind: ItemKind; tag_id?: string | null }
 export interface TaskPlacement { id: string; task_id: string; day: string; start_min: number }
-export interface MonthItem { id: string; day: string; title: string; kind: ItemKind; tag_id?: string | null }
+/** end_day: last day when it spans several (null = one day). start_min / end_min: times in minutes (null = all day). */
+export interface MonthItem { id: string; day: string; title: string; kind: ItemKind; tag_id?: string | null; end_day?: string | null; start_min?: number | null; end_min?: number | null }
 export interface DayNote { day: string; body: string }
 
 export interface QuizItem { question: string; answer: string }

@@ -26,6 +26,7 @@ export function makeSchedule(Base) {
     componentDidMount() {
       super.componentDidMount?.();
       void this.loadAll();
+      window.addEventListener("keydown", this.onKey);
       this.ch = sb().channel("schedule-board-" + Math.random().toString(36).slice(2))
         .on("postgres_changes", { event: "*", schema: "public", table: "schedule_items" }, () => this.soon())
         .on("postgres_changes", { event: "*", schema: "public", table: "task_placements" }, () => this.soon())
@@ -34,7 +35,9 @@ export function makeSchedule(Base) {
         .on("postgres_changes", { event: "*", schema: "public", table: "repeat_rules" }, () => this.soon())
         .subscribe();
     }
-    componentWillUnmount() { super.componentWillUnmount?.(); if (this.ch) void sb().removeChannel(this.ch); }
+    componentWillUnmount() { super.componentWillUnmount?.(); if (this.ch) void sb().removeChannel(this.ch); window.removeEventListener("keydown", this.onKey); }
+    // Escape closes the Month item editor, wherever focus is.
+    onKey = (e) => { if (e.key === "Escape" && this.state.mEd) this.setState({ mEd: null }); };
     soon() { this.debounce("reload", 400, () => void this.loadAll(), false); }
     renderVals() { return { ...super.renderVals(), ...headerVals(this.props.ctx), toggleLamp: () => this.props.ctx?.current.openFriends?.(), lampOpen: false, lampTipClass: "lamptip" }; }
     serverSet(p) { this.syncing = true; try { super.setState(p); } finally { this.syncing = false; } }
@@ -58,8 +61,9 @@ export function makeSchedule(Base) {
       if (this.state.movingId || this.wdrag || this.bd || this.td || this.busy()) { this.soon(); return; }   // don't jump mid-drag or mid-save
       const rev = this.rev;
       try {
-        const [tasks, items, plans, months, notes, tags, rules] = await Promise.all([T.listTasks(), S.listScheduleItems(FROM, TO), S.listPlacements(FROM, TO), S.listMonthItems(FROM, TO), S.listNotes(FROM, TO), S.listTags(),
-          S.listRepeatRules().catch(() => null)]);   // null: the repeat_rules table isn't there yet
+        const [tasks, items, plans, months, notes, tags, rules, monthExt] = await Promise.all([T.listTasks(), S.listScheduleItems(FROM, TO), S.listPlacements(FROM, TO), S.listMonthItems(FROM, TO), S.listNotes(FROM, TO), S.listTags(),
+          S.listRepeatRules().catch(() => null),   // null: the repeat_rules table isn't there yet
+          S.monthItemsHaveSpans().catch(() => false)]);
         const keepLocal = (arr) => (arr || []).filter((x) => !isServerId(x.id));
         if (rev !== this.rev || this.busy()) { this.soon(); return; }   // something changed while loading
         const noteMap = {}; for (const n of notes) noteMap[n.day] = n.body;
@@ -67,7 +71,8 @@ export function makeSchedule(Base) {
           tasks: tasks.map((t) => ({ id: t.id, text: t.text, done: t.done, plan: t.plan_sec || 0, logged: t.logged_sec, showFrom: t.show_from || null, note: t.note || "", kind: t.kind || t.tag_id ? boardKind(t) : null })).concat(keepLocal(this.state.tasks)),
           weekItems: items.map((i) => ({ id: i.id, date: i.day, start: i.start_min, dur: i.duration_min, title: i.title, kind: boardKind(i) })).concat(keepLocal(this.state.weekItems)),
           dayPlan: plans.map((p) => ({ id: p.id, date: p.day, start: p.start_min, taskId: p.task_id })).concat(keepLocal(this.state.dayPlan)),
-          monthItems: months.map((m) => ({ id: m.id, date: m.day, title: m.title, kind: boardKind(m) })).concat(keepLocal(this.state.monthItems)),
+          monthItems: months.map((m) => ({ id: m.id, date: m.day, title: m.title, kind: boardKind(m), endDate: m.end_day ?? null, start: m.start_min ?? null, end: m.end_min ?? null })).concat(keepLocal(this.state.monthItems)),
+          monthExtOff: !monthExt,
           hiddenKinds: this.props.ctx?.current?.profile?.hidden_kinds || this.state.hiddenKinds || [],
           customTags: tags.map((t) => ({ id: "t:" + t.id, label: t.label, color: t.color })).concat((this.state.customTags || []).filter((t) => !t.id.startsWith("t:"))),
           notes: { ...noteMap, ...(this.dirtyNotes || {}) },
@@ -111,8 +116,9 @@ export function makeSchedule(Base) {
       if (prev.customTags !== next.customTags) this.syncTags(prev.customTags || [], next.customTags || []);
       if (prev.dayPlan !== next.dayPlan) this.syncPlans(prev.dayPlan || [], next.dayPlan || []);
       if (prev.monthItems !== next.monthItems) this.syncList("m", prev.monthItems, next.monthItems, {
-        create: async (x) => S.addMonthItem({ day: x.date, title: x.title, ...(await this.kindCols(x.kind)) }),
-        update: async (x) => S.updateMonthItem(x.id, await this.kindCols(x.kind)), remove: (x) => S.deleteMonthItem(x.id), list: "monthItems", same: (a, b) => a.kind === b.kind,
+        create: async (x) => S.addMonthItem({ day: x.date, title: x.title, ...(await this.kindCols(x.kind)), ...this.monthSpan(x) }),
+        update: async (x) => S.updateMonthItem(x.id, { day: x.date, title: x.title, ...(await this.kindCols(x.kind)), ...this.monthSpan(x) }), remove: (x) => S.deleteMonthItem(x.id), list: "monthItems",
+        same: (a, b) => a.kind === b.kind && a.date === b.date && a.title === b.title && (a.endDate || null) === (b.endDate || null) && (a.start ?? null) === (b.start ?? null) && (a.end ?? null) === (b.end ?? null),
       });
       if (prev.repeats !== next.repeats) this.syncList("r", prev.repeats, next.repeats, {
         create: async (x) => {
@@ -154,6 +160,8 @@ export function makeSchedule(Base) {
       for (const x of prevL) if (!nm.has(x.id) && isServerId(x.id)) this.track(api.remove(x)).catch((e) => this.fail(e));
     }
 
+    // Span/time columns, only once the month_items migration has been run (older databases don't have them).
+    monthSpan(x) { return this.state.monthExtOff ? {} : { end_day: x.endDate || null, start_min: x.start ?? null, end_min: x.end ?? null }; }
     async repRow(x) { return { ...R.toRow(x), ...(x.taskId != null ? { kind: "other", tag_id: null } : await this.kindCols(x.kind)) }; }
 
     // kind + tag_id columns for a board kind (waits for a brand-new tag to be saved first).
