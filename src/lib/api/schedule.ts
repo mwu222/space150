@@ -6,7 +6,7 @@ import type { DayNote, ItemKind, MonthItem, RepeatRuleRow, ScheduleItem, Schedul
 export async function listScheduleItems(from: string, to: string): Promise<ScheduleItem[]> {
   return unwrap(await sb().from("schedule_items").select("*").gte("day", from).lte("day", to).order("day").order("start_min")) as ScheduleItem[];
 }
-export async function addScheduleItem(i: { day: string; start_min: number; duration_min: number; title: string; kind: ItemKind; tag_id?: string | null }) {
+export async function addScheduleItem(i: { day: string; start_min: number; duration_min: number; title: string; kind: ItemKind; tag_id?: string | null; note?: string | null }) {
   const user_id = await myId();
   return unwrap(await sb().from("schedule_items").insert({ user_id, ...i, title: i.title.trim() }).select().single()) as ScheduleItem;
 }
@@ -42,7 +42,7 @@ export async function unplaceTask(id: string) {
 export async function listMonthItems(from: string, to: string): Promise<MonthItem[]> {
   return unwrap(await sb().from("month_items").select("*").gte("day", from).lte("day", to).order("day")) as MonthItem[];
 }
-export async function addMonthItem(i: { day: string; title: string; kind: ItemKind; tag_id?: string | null; end_day?: string | null; start_min?: number | null; end_min?: number | null }) {
+export async function addMonthItem(i: { day: string; title: string; kind: ItemKind; tag_id?: string | null; end_day?: string | null; start_min?: number | null; end_min?: number | null; note?: string | null }) {
   const user_id = await myId();
   return unwrap(await sb().from("month_items").insert({ user_id, ...i, title: i.title.trim() }).select().single()) as MonthItem;
 }
@@ -54,6 +54,11 @@ export async function updateMonthItem(id: string, patch: Partial<Omit<MonthItem,
 export async function monthItemsHaveSpans(): Promise<boolean> {
   const { error } = await sb().from("month_items").select("end_day,start_min,end_min").limit(1);
   return !error;
+}
+/** False until the item notes migration (schedule_items.note, month_items.note) has been run. */
+export async function itemsHaveNotes(): Promise<boolean> {
+  const [a, b] = await Promise.all([sb().from("schedule_items").select("note").limit(1), sb().from("month_items").select("note").limit(1)]);
+  return !a.error && !b.error;
 }
 export async function deleteMonthItem(id: string) {
   unwrap(await sb().from("month_items").delete().eq("id", id));

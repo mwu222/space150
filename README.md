@@ -19,6 +19,10 @@ Repeating tasks and items need one new table. In Supabase, open **SQL Editor →
 
 Month items with an end date or a time need three new columns. In Supabase's **SQL Editor**, run `supabase/migrations/20261207000000_month_item_spans.sql` (or push it with the backend's migrations). Until then, the Month editor still saves name, tag and date changes and says why spans and times can't be saved yet.
 
+## Item notes: one-time setup
+
+A note on each event and Month item needs one new column per table. In Supabase's **SQL Editor**, run `supabase/migrations/20261209000000_item_notes.sql`. Until then, everything else saves, and the editor says notes aren't set up yet if you type one.
+
 ## How it fits together
 
 ```
@@ -58,7 +62,8 @@ The same as before: GitHub Desktop → commit → push, and Vercel deploys it. K
   - Pomodoro saves when each focus session finishes, so the 🍅 count stays right.
 - **Copy and paste (Schedule):** tap a block to open it, press **Copy**, then tap a time on any day (Day view) or an empty spot (Week view) to paste. Keep pasting; press **Done** on the yellow bar to stop. A copied to-do task is scheduled again on that day (same task); a copied class or event becomes a new item.
 - **Repeats (Schedule):** in a block's pop-up pick **Daily, Weekly, Monthly** or **Custom** (every N days/weeks/months, chosen weekdays, optional end date). Repeating blocks show ↻. Dragging one, or its ×, changes only that day. In the pop-up, **Remove** offers *this day only*, *this & all future days* (earlier days stay) or *every day*; name, time, length, note and tag edits apply to the whole series; changing the pattern from a later day starts the new pattern from that day.
-- **Month items (Schedule → Month):** tap an item in a day, or in the list under the calendar, to edit it: name, tag, start and end date (a later end date makes it span several days; it shows on each of them, with ↳ on the following days) and an optional time instead of All day. Esc or Cancel closes it.
+- **Month items (Schedule → Month):** tap an item in a day, or in the list under the calendar, to edit it: name, tag, start and end date (a later end date makes it span several days; it shows on each of them, with ↳ on the following days) an optional time instead of All day, and a small note. Esc or Cancel closes it. Timed items appear at their hours on the Day and Week timelines (tap to edit; drag a one-day item to move it); all-day ones stay in the ALL DAY row. A timed item spanning days runs from its start time on the first day to its end time on the last.
+- **Notes on events:** the pop-up for a class, social or other event (Day and Week views) has a NOTE field too; tall blocks show the note.
 - **Ticking a repeating to-do task** marks that one day done: Home's checkbox ticks today, and a block's pop-up has a **Done on [day]** box. The task stays on your list for its other days.
 - **Deleting a whiteboard item** waits for the board's 5-second Undo before it's actually removed.
 - **The board sizes differ:** the desktop board is 1000×720 and the phone board is 640×840. Items placed on one are kept inside the other's edges.
