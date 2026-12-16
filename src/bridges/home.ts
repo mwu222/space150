@@ -302,7 +302,8 @@ export function makeHome(Base, board: { w: number; h: number }) {
           }
           if (o.text !== t.text || (o.plan || null) !== (t.plan || null)) this.trackTask(T.updateTask(t.id, { text: t.text, plan_sec: t.plan || null })).catch((e) => this.fail(e));
         } else if (isServerId(t.id) && (o.text !== t.text || o.done !== t.done || (o.plan || null) !== (t.plan || null))) {
-          this.trackTask(T.updateTask(t.id, { text: t.text, done: t.done, plan_sec: t.plan || null })).catch((e) => this.fail(e));
+          // Send done only when it changed: ticking starts the one-day countdown before a crossed-off task is cleared.
+          this.trackTask(T.updateTask(t.id, { text: t.text, plan_sec: t.plan || null, ...(o.done !== t.done ? { done: t.done } : {}) })).catch((e) => this.fail(e));
         }
       }
       for (const t of prevT) if (!nm.has(t.id) && isServerId(t.id)) this.trackTask(T.deleteTask(t.id)).catch((e) => this.fail(e));

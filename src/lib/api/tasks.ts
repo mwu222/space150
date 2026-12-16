@@ -2,8 +2,31 @@
 import { sb, unwrap, myId } from "../supabase";
 import type { Task } from "../types";
 
+/** Crossed-off tasks are deleted this long after they were ticked. */
+export const DONE_KEEP_MS = 24 * 60 * 60 * 1000;
+
 export async function listTasks(): Promise<Task[]> {
-  return unwrap(await sb().from("tasks").select("*").order("done").order("position").order("created_at")) as Task[];
+  const rows = unwrap(await sb().from("tasks").select("*").order("done").order("position").order("created_at")) as Task[];
+  return clearOldDone(rows);
+}
+
+/** Deletes tasks crossed off more than a day ago and returns the rest.
+ *  A crossed-off task with no completed_at (ticked before this existed) starts its day now. */
+async function clearOldDone(rows: Task[], now = Date.now()): Promise<Task[]> {
+  const { expired, unstamped } = splitDone(rows, now);
+  const stamp = new Date(now).toISOString();
+  await Promise.all([
+    ...expired.map((t) => sb().from("tasks").delete().eq("id", t.id).then(() => {}, () => {})),
+    ...unstamped.map((t) => sb().from("tasks").update({ completed_at: stamp }).eq("id", t.id).then(() => {}, () => {})),
+  ]);
+  const gone = new Set(expired.map((t) => t.id));
+  return rows.filter((t) => !gone.has(t.id)).map((t) => (unstamped.includes(t) ? { ...t, completed_at: stamp } : t));
+}
+
+export function splitDone(rows: Task[], now = Date.now()) {
+  const expired = rows.filter((t) => t.done && t.completed_at && now - new Date(t.completed_at).getTime() >= DONE_KEEP_MS);
+  const unstamped = rows.filter((t) => t.done && !t.completed_at);
+  return { expired, unstamped };
 }
 
 /** planMinutes: the "time allocated" chips (25m, 45m, custom…). Leave empty for no plan. */
@@ -16,7 +39,9 @@ export async function addTask(text: string, planMinutes?: number | null, showFro
 }
 
 export async function updateTask(id: string, patch: Partial<Pick<Task, "text" | "done" | "plan_sec" | "position" | "note" | "kind" | "tag_id">>): Promise<Task> {
-  return unwrap(await sb().from("tasks").update(patch).eq("id", id).select().single()) as Task;
+  // Ticking a task starts its one-day countdown to being cleared; unticking stops it.
+  const full = "done" in patch ? { ...patch, completed_at: patch.done ? new Date().toISOString() : null } : patch;
+  return unwrap(await sb().from("tasks").update(full).eq("id", id).select().single()) as Task;
 }
 
 export const toggleTask = (id: string, done: boolean) => updateTask(id, { done });

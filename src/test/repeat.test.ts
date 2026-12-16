@@ -56,3 +56,14 @@ group("repeating to-do tasks", () => {
     expect(r).toMatchObject({ taskId: "t", kind: "t:g", startDate: "2026-11-01", skip: [], doneDays: ["2026-11-01"] });
   });
 });
+
+group("crossed-off tasks", () => {
+  it("are cleared a day after they were ticked", async () => {
+    const { splitDone } = await import("../lib/api/tasks");
+    const now = Date.parse("2026-12-16T12:00:00Z"), t = (id: string, done: boolean, at: string | null) => ({ id, done, completed_at: at } as any);
+    const rows = [t("a", true, "2026-12-15T11:00:00Z"), t("b", true, "2026-12-15T13:00:00Z"), t("c", false, null), t("d", true, null)];
+    const { expired, unstamped } = splitDone(rows, now);
+    expect(expired.map((x) => x.id)).toEqual(["a"]);
+    expect(unstamped.map((x) => x.id)).toEqual(["d"]);
+  });
+});
