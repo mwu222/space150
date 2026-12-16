@@ -10,10 +10,14 @@ export async function listTasks(): Promise<Task[]> {
   return clearOldDone(rows);
 }
 
-/** Deletes tasks crossed off more than a day ago and returns the rest.
+/** Deletes tasks crossed off more than a day ago (unless they're on the schedule) and returns the rest.
  *  A crossed-off task with no completed_at (ticked before this existed) starts its day now. */
 async function clearOldDone(rows: Task[], now = Date.now()): Promise<Task[]> {
-  const { expired, unstamped } = splitDone(rows, now);
+  const split = splitDone(rows, now), unstamped = split.unstamped;
+  // Tasks on the schedule (placed on a day, or repeating) are never cleared.
+  const scheduled = split.expired.length ? await scheduledTaskIds() : new Set<string>();
+  if (scheduled === null) return rows;   // couldn't check: keep everything this time
+  const expired = split.expired.filter((t) => !scheduled.has(t.id));
   const stamp = new Date(now).toISOString();
   await Promise.all([
     ...expired.map((t) => sb().from("tasks").delete().eq("id", t.id).then(() => {}, () => {})),
@@ -21,6 +25,16 @@ async function clearOldDone(rows: Task[], now = Date.now()): Promise<Task[]> {
   ]);
   const gone = new Set(expired.map((t) => t.id));
   return rows.filter((t) => !gone.has(t.id)).map((t) => (unstamped.includes(t) ? { ...t, completed_at: stamp } : t));
+}
+
+/** Ids of tasks that are on the schedule: placed on a day (Day/Week) or repeating. null if it couldn't be checked. */
+async function scheduledTaskIds(): Promise<Set<string> | null> {
+  const placed = await sb().from("task_placements").select("task_id");
+  if (placed.error) return null;
+  const ids = new Set<string>((placed.data || []).map((r: { task_id: string }) => r.task_id));
+  const reps = await sb().from("repeat_rules").select("task_id");   // missing table (migration not run) = no repeats
+  for (const r of (reps.error ? [] : reps.data || []) as { task_id: string | null }[]) if (r.task_id) ids.add(r.task_id);
+  return ids;
 }
 
 export function splitDone(rows: Task[], now = Date.now()) {
